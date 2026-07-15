@@ -1,0 +1,23 @@
+# ---- PRIVATE: interview-prep log, never commit ----
+devlog.md
+
+# ---- Data: do not commit the dataset (keep only folder placeholders) ----
+data/raw/*
+data/processed/*
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+
+# ---- Python environment ----
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# ---- Notebook cruft ----
+.ipynb_checkpoints/
+
+# ---- OS / editor ----
+.DS_Store
+.vscode/
+.idea/

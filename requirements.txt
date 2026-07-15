@@ -1,0 +1,10 @@
+# Core classical-ML stack (Python 3.9). Pinned for reproducibility.
+pandas==2.3.3          # dataframes: load, inspect, transform the tabular data
+numpy==2.0.2           # numerical arrays underneath pandas / sklearn
+scikit-learn==1.6.1    # the models (rungs 1-4), CV, metrics, preprocessing
+matplotlib==3.9.4      # plots: confusion matrices, distributions, figures
+jupyter==1.1.1         # notebooks for exploratory / narrative work
+xgboost==2.1.4         # gradient boosting for rung 5 (needs libomp on macOS)
+
+# macOS note: xgboost's native lib needs the OpenMP runtime. If import fails
+# with "Library not loaded: libomp.dylib", run:  brew install libomp
