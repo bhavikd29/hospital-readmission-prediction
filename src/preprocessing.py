@@ -135,6 +135,15 @@ DROP_FROM_X = [
     "diag_1",             # e. raw diagnosis, superseded by diag_1_grouped
     "diag_2",             # e. raw diagnosis, superseded by diag_2_grouped
     "diag_3",             # e. raw diagnosis, superseded by diag_3_grouped
+    # f. zero-variance columns: exactly one distinct value ('No') across every
+    #    row, so they carry NO information — no model can split on them and no
+    #    coefficient can be non-zero. Removed as structural non-features (NOT
+    #    weak-feature selection). Names were discovered dynamically (nunique==1)
+    #    and committed here explicitly so the feature set stays reproducible even
+    #    if the data changes. See devlog Entry 014.
+    "examide",
+    "citoglipton",
+    "glimepiride-pioglitazone",
 ]
 
 
