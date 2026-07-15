@@ -75,3 +75,50 @@ def group_diagnosis(code):
 
     # Step 6: anything else (incl. Diabetes-adjacent endocrine, mental, nervous)
     return "Other"
+
+
+def recode_missing_categories(df):
+    """Re-encode 'missing' in four categorical columns as an explicit category.
+
+    LEAK-SAFETY (the important part): every remap below is a STATIC map from a
+    fixed input value to a fixed output string. It does NOT look at the data's
+    distribution, fit any statistic, or learn anything from the rows. Because
+    the mapping would be identical whether computed on the train set, the test
+    set, or the whole frame, applying it *before* the train/test split leaks no
+    information. This is the opposite of learned transforms (scaling, statistical
+    imputation, frequency/target encoding), which estimate parameters from the
+    data and therefore MUST be fit on train only, after the split. Static vs.
+    learned is the line that decides what may run pre-split.
+
+    Returns a COPY. We never mutate the caller's dataframe in place: reproducible
+    pipelines depend on inputs staying unchanged, and silent in-place mutation
+    makes results depend on how many times / in what order a cell was run (the
+    exact out-of-order-execution hazard from devlog Entry 003). Copying costs a
+    little memory and buys deterministic, re-runnable behaviour.
+    """
+    df = df.copy()
+
+    # a. A1Cresult: the HbA1c test result. Missing here is true NaN (pandas
+    #    auto-converted the raw "None"), so we fillna(); .replace("?") is a
+    #    defensive no-op in case a "?" ever appears. "not_ordered" makes the
+    #    absence its own category — the test not being ordered is a clinical
+    #    decision (missing-not-at-random), i.e. signal, not a hole to impute.
+    df["A1Cresult"] = df["A1Cresult"].fillna("not_ordered").replace("?", "not_ordered")
+
+    # b. max_glu_serum: the glucose serum test. Same story and same rationale
+    #    as A1Cresult — missing is NaN, and absence = "test not ordered" = signal.
+    df["max_glu_serum"] = df["max_glu_serum"].fillna("not_ordered").replace("?", "not_ordered")
+
+    # c. race: missing is the literal "?". We map it to "Unknown" and DO NOT
+    #    impute — imputing a protected attribute is statistically dubious and
+    #    ethically inappropriate; unknown stays unknown. (Note: an existing
+    #    "Other" race category already exists and is left untouched — "Unknown"
+    #    is deliberately distinct from "Other".)
+    df["race"] = df["race"].replace("?", "Unknown")
+
+    # d. medical_specialty: missing is the literal "?". Map to "Unknown". This
+    #    column is high-cardinality (71 values); rare-specialty grouping is a
+    #    SEPARATE step at the encoding stage — intentionally NOT done here.
+    df["medical_specialty"] = df["medical_specialty"].replace("?", "Unknown")
+
+    return df
