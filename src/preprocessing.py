@@ -8,7 +8,65 @@ on data prepared exactly the same way. See devlog Entry 003 for the rationale.
 First inhabitant: group_diagnosis — collapse raw ICD-9 codes into clinical buckets.
 """
 
+import numpy as np
 import pandas as pd
+from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.compose import ColumnTransformer
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler, OneHotEncoder
+
+
+class RareCategoryGrouper(BaseEstimator, TransformerMixin):
+    """Collapse infrequent categories in named columns into a single 'Other'.
+
+    For each column in `columns`, `fit` records the set of category values that
+    occur at least `threshold` times **in the data it is fit on**; `transform`
+    keeps those and maps every other value (including values never seen during
+    fit) to `other_label`.
+
+    WHY THIS MUST BE FIT ON TRAIN ONLY (leak-safety): deciding "which categories
+    are common" reads the data's *distribution*. If we derived the kept-list from
+    the full dataset (train + test), the transform would encode information about
+    the test rows — a leak. So the kept-list is learned from train and applied
+    unchanged to test; a specialty that appears only in test (or is rare in train)
+    lands in 'Other'. Contrast the earlier static maps ("?" -> "Unknown"), which
+    learned nothing from the data and were therefore safe to apply pre-split.
+
+    Because it implements fit/transform, it lives INSIDE the Pipeline, so during
+    cross-validation the kept-list is re-derived on each training fold only —
+    never using the held-out fold. Returns a DataFrame (column names preserved)
+    so a downstream ColumnTransformer can still select columns by name.
+    """
+
+    def __init__(self, columns, threshold=100, other_label="Other"):
+        # Store params exactly as passed (no mutation) so sklearn clone() works.
+        self.columns = columns
+        self.threshold = threshold
+        self.other_label = other_label
+
+    def fit(self, X, y=None):
+        self.feature_names_in_ = np.asarray(X.columns, dtype=object)
+        self.kept_ = {}
+        for col in self.columns:
+            counts = X[col].value_counts()
+            self.kept_[col] = set(counts[counts >= self.threshold].index)
+        return self
+
+    def transform(self, X):
+        X = X.copy()  # never mutate the caller's frame
+        for col in self.columns:
+            keep = self.kept_[col]
+            # values in keep stay; everything else -> other_label
+            X[col] = X[col].where(X[col].isin(keep), self.other_label)
+        return X
+
+    def get_feature_names_out(self, input_features=None):
+        # Column-preserving: this transform only remaps VALUES, never adds or
+        # drops columns, so output names == input names. Implementing this lets
+        # a downstream Pipeline chain get_feature_names_out() end-to-end.
+        if input_features is not None:
+            return np.asarray(input_features, dtype=object)
+        return np.asarray(self.feature_names_in_, dtype=object)
 
 
 def group_diagnosis(code):
@@ -210,4 +268,66 @@ def split_data(X, y, test_size=0.20, random_state=42):
         stratify=y,
         random_state=random_state,
         shuffle=True,
+    )
+
+
+# Genuine numeric features: counts and durations, where magnitude is meaningful.
+# The *_id columns are integer-CODED categoricals (labels, not magnitudes) and are
+# handled as categorical instead — see devlog Entry 016.
+NUMERIC_COLS = [
+    "time_in_hospital",
+    "num_lab_procedures",
+    "num_procedures",
+    "num_medications",
+    "number_outpatient",
+    "number_emergency",
+    "number_inpatient",
+    "number_diagnoses",
+]
+
+# Columns whose rare levels get collapsed to "Other" before one-hot.
+RARE_GROUP_COLS = ["medical_specialty"]
+
+
+def build_preprocessor(X, rare_threshold=100):
+    """The ONE encoding pipeline reused by all five model rungs.
+
+    Deliberately not per-model-optimal — it must be FAIR to all five so the
+    comparison stays honest:
+      - StandardScaler on numerics : required by logistic regression, and a no-op
+        for trees (they're invariant to monotonic rescaling), so it costs trees
+        nothing.
+      - OneHotEncoder on categoricals: required by LR, harmless for trees.
+
+    Structure = Pipeline([rare-grouper, ColumnTransformer]). Putting BOTH the
+    rare-grouper and the scaler/encoder inside a Pipeline is the key leak-safety
+    move: during cross-validation the whole thing is re-fit on each training fold
+    only, never on the held-out fold. Fitting the encoder/scaler once on all of
+    X_train and THEN running CV would leak information across folds and inflate
+    CV scores — the most common subtle leak in tabular ML.
+
+    OneHotEncoder options:
+      - handle_unknown="ignore": a category present in a validation/test fold but
+        unseen in the training fold must NOT crash — it is encoded as all-zeros.
+      - drop=None (keep every level): we do NOT drop_first. Regularised LR handles
+        the resulting collinearity fine, and keeping all levels makes cross-model
+        feature-importance comparison cleaner (every category has its own column).
+    """
+    numeric = [c for c in NUMERIC_COLS if c in X.columns]
+    categorical = [c for c in X.columns if c not in numeric]
+
+    column_transformer = ColumnTransformer(
+        transformers=[
+            ("num", StandardScaler(), numeric),
+            ("cat", OneHotEncoder(handle_unknown="ignore", drop=None,
+                                  sparse_output=False), categorical),
+        ]
+    )
+
+    return Pipeline(
+        steps=[
+            ("rare", RareCategoryGrouper(columns=RARE_GROUP_COLS,
+                                         threshold=rare_threshold)),
+            ("prep", column_transformer),
+        ]
     )
