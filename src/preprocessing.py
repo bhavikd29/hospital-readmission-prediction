@@ -122,3 +122,83 @@ def recode_missing_categories(df):
     df["medical_specialty"] = df["medical_specialty"].replace("?", "Unknown")
 
     return df
+
+
+# Columns removed from the feature matrix X. Each is dropped for a specific
+# reason — see make_X_y's docstring. Kept as a module-level constant so the
+# exact leak/id set is auditable in one place.
+DROP_FROM_X = [
+    "readmitted_binary",  # a. the target itself
+    "readmitted",         # b. TARGET LEAKAGE: the 3-way answer in string form
+    "encounter_id",       # c. row identifier (noise; time/order proxy)
+    "patient_nbr",        # d. patient identifier (not a clinical feature)
+    "diag_1",             # e. raw diagnosis, superseded by diag_1_grouped
+    "diag_2",             # e. raw diagnosis, superseded by diag_2_grouped
+    "diag_3",             # e. raw diagnosis, superseded by diag_3_grouped
+]
+
+
+def make_X_y(df):
+    """Split the cleaned frame into feature matrix X and target vector y.
+
+    y = readmitted_binary (the 0/1 label).
+
+    X = every column EXCEPT DROP_FROM_X. The drops, and WHY each is dangerous
+    or useless as a feature:
+
+      a. readmitted_binary   — it IS the target; keeping it is circular.
+      b. readmitted (3-way)  — *** TARGET LEAKAGE, the single most dangerous
+         column in the frame. *** It is literally the answer in string form
+         ('<30'/'>30'/'NO'); readmitted_binary was derived from it. We kept it
+         only for EDA reference. If it stayed in X, any model would trivially
+         "predict" the target from it and post fake-perfect scores. Columns
+         retained "for reference" are a classic leak vector — this is exactly
+         why we drop it explicitly and loudly.
+      c. encounter_id        — a per-row identifier: pure noise, and because ids
+         are roughly time-ordered it can act as a covert proxy for time/ordering.
+      d. patient_nbr         — a patient identifier, not a clinical measurement.
+      e. diag_1/2/3 (raw)    — superseded by diag_*_grouped. Keeping both would
+         feed the same information at two granularities (redundant, and the raw
+         ~700-level version is the un-modelable one we grouped away).
+
+    Returns (X, y). Does not copy X beyond what .drop already produces.
+    """
+    y = df["readmitted_binary"]
+    X = df.drop(columns=DROP_FROM_X)
+    return X, y
+
+
+def split_data(X, y, test_size=0.20, random_state=42):
+    """Produce the ONE frozen train/test split all five model rungs reuse.
+
+    Uses sklearn.train_test_split with:
+      - test_size=0.20      : 80/20 train/test.
+      - stratify=y          : preserve the positive-class rate on BOTH sides.
+      - random_state=42     : fixed & recorded so every rung sees identical data;
+                              without a fixed seed the five models would train and
+                              be tested on different rows, and "same problem,
+                              different model" would be false.
+      - shuffle=True        : rows are shuffled before splitting (required for
+                              stratify, and avoids any residual ordering effect).
+
+    WHY stratify matters *specifically at ~9% positives*: with such a small
+    minority, a plain random split can, by chance, land noticeably different
+    positive rates in train vs test (the rarer the class, the higher the
+    sampling variance of its proportion). That would make the test set's
+    difficulty arbitrary — a model could look better or worse purely because its
+    test set happened to be richer or poorer in positives. Stratifying forces
+    both sides to ~8.98% positives, so the score reflects the model, not a lucky
+    or unlucky draw. It also guarantees enough positives land in the test set to
+    estimate minority-class recall at all.
+
+    Returns X_train, X_test, y_train, y_test.
+    """
+    from sklearn.model_selection import train_test_split
+
+    return train_test_split(
+        X, y,
+        test_size=test_size,
+        stratify=y,
+        random_state=random_state,
+        shuffle=True,
+    )
