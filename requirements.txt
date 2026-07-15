@@ -5,6 +5,7 @@ scikit-learn==1.6.1    # the models (rungs 1-4), CV, metrics, preprocessing
 matplotlib==3.9.4      # plots: confusion matrices, distributions, figures
 jupyter==1.1.1         # notebooks for exploratory / narrative work
 xgboost==2.1.4         # gradient boosting for rung 5 (needs libomp on macOS)
+shap==0.49.1           # post-hoc explanations for the black box (Phase 6)
 
 # macOS note: xgboost's native lib needs the OpenMP runtime. If import fails
 # with "Library not loaded: libomp.dylib", run:  brew install libomp
